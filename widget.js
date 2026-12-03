@@ -1,10 +1,9 @@
-// Test-Widget fuer HubSpot (Calling Extensions SDK).
-// Prueft, ob das Widget aus dem HubSpot-iframe den lokalen Endpunkt erreicht.
-// Es wird nichts gewaehlt und nichts in HubSpot protokolliert.
+// Widget fuer HubSpot (Calling Extensions SDK), Testfassung.
+// Gibt die Nummer aus HubSpot an die CloudPBX Status-App (localhost) weiter, die den Anruf startet.
+// Es wird nichts in HubSpot protokolliert.
 import CallingExtensions from "./vendor/calling-extensions-sdk-0.9.7.esm.js";
 
 const ENDPOINT = "http://localhost:47123";
-const TEST_NUMBER = "+49123456789";
 
 const $ = (id) => document.getElementById(id);
 
@@ -82,7 +81,6 @@ const cti = new CallingExtensions({
 });
 
 $("ping").addEventListener("click", ping);
-$("testdial").addEventListener("click", () => dial(TEST_NUMBER, "Testknopf"));
 
 log(`Seite geladen von ${location.origin}, eingebettet: ${window.self !== window.top}`);
 ping();
