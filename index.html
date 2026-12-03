@@ -10,13 +10,26 @@
     #status.ok { background: #e6f4ea; }
     #status.busy { background: #fff4e0; }
     #status.error { background: #fdecea; }
-    button { margin-top: 12px; }
+    #timer { font-size: 22px; font-variant-numeric: tabular-nums; margin: 10px 0 0; }
+    label { display: block; margin: 14px 0 4px; font-weight: 600; }
+    textarea { width: 100%; box-sizing: border-box; height: 180px; font: inherit; padding: 6px; }
+    button { margin-top: 12px; padding: 6px 14px; }
+    #hint { color: #666; font-size: 12px; margin-top: 6px; }
   </style>
 </head>
 <body>
   <h1>CloudPBX</h1>
   <div id="status">Verbinde …</div>
   <button id="retry" hidden>Erneut prüfen</button>
+
+  <section id="call" hidden>
+    <div id="timer"></div>
+    <label for="notes">Notizen zum Gespräch</label>
+    <textarea id="notes" placeholder="Stichworte …"></textarea>
+    <button id="save" disabled>Speichern</button>
+    <div id="hint"></div>
+  </section>
+
   <script type="module" src="widget.js"></script>
 </body>
 </html>
