@@ -1,86 +1,110 @@
-// Widget fuer HubSpot (Calling Extensions SDK), Testfassung.
-// Gibt die Nummer aus HubSpot an die CloudPBX Status-App (localhost) weiter, die den Anruf startet.
-// Es wird nichts in HubSpot protokolliert.
+// HubSpot-Calling-Widget (Calling Extensions SDK) fuer die Telekom CloudPBX.
+// Gibt die Nummer aus HubSpot an die CloudPBX Status-App (localhost) weiter; die Status-App
+// startet den Anruf am eigenen Telefon. Danach meldet das Widget HubSpot Beginn und Abschluss,
+// damit das Anruffenster schliesst. Es wird nichts in HubSpot protokolliert.
 import CallingExtensions from "./vendor/calling-extensions-sdk-0.9.7.esm.js";
 
 const ENDPOINT = "http://localhost:47123";
+const TIMEOUT_MS = 15000;
 
-const $ = (id) => document.getElementById(id);
+const statusBox = document.getElementById("status");
+const retryButton = document.getElementById("retry");
 
-function log(text, data) {
-  const line = `${new Date().toLocaleTimeString()} ${text}` +
-    (data === undefined ? "" : ` ${JSON.stringify(data)}`);
-  $("log").textContent = line + "\n" + $("log").textContent;
+function show(text, kind = "") {
+  statusBox.textContent = text;
+  statusBox.className = kind;
+  retryButton.hidden = kind !== "error";
+}
+
+class EndpointError extends Error {
+  constructor(message, status, code) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
 }
 
 async function post(path, body) {
-  const response = await fetch(ENDPOINT + path, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "X-CloudPBX": "1" },
-    body: JSON.stringify(body ?? {}),
-  });
-  const text = await response.text();
-  if (!response.ok) throw new Error(`HTTP ${response.status}: ${text}`);
-  return JSON.parse(text);
+  let response;
+  try {
+    response = await fetch(ENDPOINT + path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-CloudPBX": "1" },
+      body: JSON.stringify(body ?? {}),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+  } catch (error) {
+    throw new EndpointError(error.message, 0, error.name === "TimeoutError" ? "timeout" : "unreachable");
+  }
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new EndpointError(`HTTP ${response.status}`, response.status, result.error);
+  return result;
 }
 
-async function ping() {
-  $("endpoint").textContent = "prüfe …";
+function describe(error, number) {
+  switch (error.code) {
+    case "unreachable":
+      return "Die CloudPBX Status-App ist nicht erreichbar. Bitte die Status-App starten " +
+        "(und im Browser den Zugriff auf Apps auf diesem Gerät zulassen).";
+    case "timeout":
+      return "Die Status-App antwortet nicht. Bitte später erneut versuchen.";
+    case "session":
+      return "Die Status-App ist nicht an der Telefonanlage angemeldet.";
+    case "pbx":
+      return "Die Telefonanlage hat den Anruf abgelehnt.";
+    case "number":
+      return `Die Nummer ${number ?? ""} kann nicht gewählt werden.`;
+    default:
+      return `Unbekannter Fehler (${error.message}).`;
+  }
+}
+
+async function checkStatusApp() {
   try {
     const result = await post("/ping");
-    $("endpoint").textContent = "erreichbar";
-    log("Ping ok", result);
+    if (result.loggedIn) show("Bereit. Anrufe laufen über dein Telefon.", "ok");
+    else show(describe({ code: "session" }), "error");
   } catch (error) {
-    $("endpoint").textContent = "nicht erreichbar: " + error.message;
-    log("Ping fehlgeschlagen: " + error.message);
+    console.warn("CloudPBX: Status-App nicht erreichbar", error);
+    show(describe(error), "error");
   }
-  await showLocalAccessPermission();
 }
 
-async function dial(number, source) {
-  $("last").textContent = `${number} (${source})`;
+async function dial(data) {
+  const number = data?.phoneNumber;
+  show(`Wähle ${number} … Bitte am Telefon abheben.`, "busy");
+
+  let callId;
   try {
-    const result = await post("/dial", { number });
-    log("Nummer übergeben", result);
+    callId = (await post("/dial", { number })).callId;
   } catch (error) {
-    log("Übergabe fehlgeschlagen: " + error.message);
+    console.warn("CloudPBX: Anruf fehlgeschlagen", error);
+    show(describe(error, number), "error");
+    reportToHubSpot(`cloudpbx-${Date.now()}`, number, "FAILED", false);
+    return;
   }
-  await showLocalAccessPermission();
+
+  show(`Anruf an ${number} gestartet.`, "ok");
+  reportToHubSpot(callId || `cloudpbx-${Date.now()}`, number, "COMPLETED", true);
 }
 
-// Zeigt den Berechtigungszustand fuer Local Network Access, soweit der Browser ihn kennt.
-async function showLocalAccessPermission() {
-  const states = [];
-  for (const name of ["local-network-access", "loopback-network", "local-network"]) {
-    try {
-      const status = await navigator.permissions.query({ name });
-      states.push(`${name}: ${status.state}`);
-    } catch {
-      // Browser kennt diese Berechtigung nicht.
-    }
-  }
-  $("lna").textContent = states.length ? states.join(", ") : "Browser meldet keine Berechtigung";
+// Meldet HubSpot Beginn, Ende und Abschluss, ohne Aktivitaet anzulegen.
+function reportToHubSpot(externalCallId, toNumber, callEndStatus, hideWidget) {
+  cti.outgoingCall({ externalCallId, toNumber, callStartTime: Date.now(), createEngagement: false });
+  cti.callEnded({ externalCallId, callEndStatus });
+  cti.callCompleted({ externalCallId, hideWidget });
 }
 
 const cti = new CallingExtensions({
-  debugMode: true,
+  debugMode: false,
   eventHandlers: {
-    onReady: (data) => {
-      log("onReady", data);
-      $("hubspot").textContent = "verbunden";
+    onReady: () => {
       cti.initialized({ isLoggedIn: true });
+      checkStatusApp();
     },
-    onDialNumber: (data) => {
-      log("onDialNumber", data);
-      dial(data?.phoneNumber, "HubSpot");
-    },
-    defaultEventHandler: (data, event) => {
-      log("Ereignis " + (event?.data?.type ?? "?"), data);
-    },
+    onDialNumber: (data) => dial(data),
+    defaultEventHandler: () => {},
   },
 });
 
-$("ping").addEventListener("click", ping);
-
-log(`Seite geladen von ${location.origin}, eingebettet: ${window.self !== window.top}`);
-ping();
+retryButton.addEventListener("click", checkStatusApp);
